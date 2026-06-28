@@ -9,7 +9,15 @@ pub(super) fn tab_attention_priority(state: crate::detect::AgentState, seen: boo
 }
 
 fn parse_api_key(key: &str) -> Option<crossterm::event::KeyEvent> {
-    let normalized = normalize_api_key_alias(key.trim());
+    let trimmed = key.trim();
+    if trimmed == "+" || trimmed == "plus" {
+        return Some(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('+'),
+            crossterm::event::KeyModifiers::empty(),
+        ));
+    }
+
+    let normalized = normalize_api_key_alias(trimmed);
     let (code, modifiers) = crate::config::parse_key_combo(normalized)?;
     Some(crossterm::event::KeyEvent::new(code, modifiers))
 }
@@ -17,7 +25,6 @@ fn parse_api_key(key: &str) -> Option<crossterm::event::KeyEvent> {
 fn normalize_api_key_alias(key: &str) -> &str {
     match key {
         "C-c" | "c-c" => "ctrl+c",
-        "+" => "plus",
         _ => key,
     }
 }

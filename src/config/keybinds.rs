@@ -1128,6 +1128,14 @@ fn parse_modifier_token(token: &str) -> Option<KeyModifiers> {
     }
 }
 
+fn insert_modifier(modifiers: &mut KeyModifiers, modifier: KeyModifiers) -> Option<()> {
+    if modifiers.contains(modifier) {
+        return None;
+    }
+    modifiers.insert(modifier);
+    Some(())
+}
+
 fn parse_range_modifiers(s: &str) -> Option<KeyModifiers> {
     let mut modifiers = KeyModifiers::empty();
     let mut saw_range = false;
@@ -1139,7 +1147,7 @@ fn parse_range_modifiers(s: &str) -> Option<KeyModifiers> {
             }
             saw_range = true;
         } else {
-            modifiers |= parse_modifier_token(trimmed)?;
+            insert_modifier(&mut modifiers, parse_modifier_token(trimmed)?)?;
         }
     }
     saw_range.then_some(modifiers)
@@ -1157,7 +1165,7 @@ fn parse_modifier_combo(s: &str) -> Option<KeyModifiers> {
         if trimmed.is_empty() {
             return None;
         }
-        modifiers |= parse_modifier_token(trimmed)?;
+        insert_modifier(&mut modifiers, parse_modifier_token(trimmed)?)?;
     }
 
     if modifiers.is_empty() {
@@ -1178,7 +1186,7 @@ pub(crate) fn parse_key_combo(s: &str) -> Option<KeyCombo> {
             return None;
         }
         if let Some(modifier) = parse_modifier_token(trimmed) {
-            modifiers |= modifier;
+            insert_modifier(&mut modifiers, modifier)?;
         } else if key_str.is_some() {
             return None;
         } else {
@@ -1204,22 +1212,41 @@ pub(crate) fn parse_key_combo(s: &str) -> Option<KeyCombo> {
         "up" => KeyCode::Up,
         "down" => KeyCode::Down,
         "minus" => KeyCode::Char('-'),
+        "equal" | "equals" => KeyCode::Char('='),
         "comma" => KeyCode::Char(','),
         "period" => KeyCode::Char('.'),
         "slash" => KeyCode::Char('/'),
         "backslash" => KeyCode::Char('\\'),
         "quote" => KeyCode::Char('\''),
-        "double_quote" | "double-quote" => KeyCode::Char('"'),
         "semicolon" => KeyCode::Char(';'),
-        "colon" => KeyCode::Char(':'),
-        "percent" => KeyCode::Char('%'),
-        "ampersand" => KeyCode::Char('&'),
         "backtick" => KeyCode::Char('`'),
-        "plus" => KeyCode::Char('+'),
+        "pipe" => shifted_alias(&mut modifiers, '\\')?,
+        "underscore" => shifted_alias(&mut modifiers, '-')?,
+        "plus" => shifted_alias(&mut modifiers, '=')?,
+        "less" => shifted_alias(&mut modifiers, ',')?,
+        "greater" => shifted_alias(&mut modifiers, '.')?,
+        "question" => shifted_alias(&mut modifiers, '/')?,
+        "colon" => shifted_alias(&mut modifiers, ';')?,
+        "quote_double" | "double_quote" | "double-quote" => shifted_alias(&mut modifiers, '\'')?,
+        "exclamation" | "bang" => shifted_alias(&mut modifiers, '1')?,
+        "at" => shifted_alias(&mut modifiers, '2')?,
+        "hash" | "pound" => shifted_alias(&mut modifiers, '3')?,
+        "dollar" => shifted_alias(&mut modifiers, '4')?,
+        "percent" => shifted_alias(&mut modifiers, '5')?,
+        "caret" => shifted_alias(&mut modifiers, '6')?,
+        "ampersand" => shifted_alias(&mut modifiers, '7')?,
+        "asterisk" | "star" => shifted_alias(&mut modifiers, '8')?,
+        "paren_left" | "left_paren" => shifted_alias(&mut modifiers, '9')?,
+        "paren_right" | "right_paren" => shifted_alias(&mut modifiers, '0')?,
+        "brace_left" | "left_brace" => shifted_alias(&mut modifiers, '[')?,
+        "brace_right" | "right_brace" => shifted_alias(&mut modifiers, ']')?,
+        "tilde" => shifted_alias(&mut modifiers, '`')?,
         _ if single_char.is_some() => {
             let ch = single_char?;
             if ch.is_ascii_uppercase() {
-                modifiers |= KeyModifiers::SHIFT;
+                if !modifiers.contains(KeyModifiers::SHIFT) {
+                    modifiers.insert(KeyModifiers::SHIFT);
+                }
                 KeyCode::Char(ch.to_ascii_lowercase())
             } else {
                 KeyCode::Char(ch)
@@ -1230,6 +1257,11 @@ pub(crate) fn parse_key_combo(s: &str) -> Option<KeyCombo> {
     };
 
     Some(normalize_key_combo((code, modifiers)))
+}
+
+fn shifted_alias(modifiers: &mut KeyModifiers, physical: char) -> Option<KeyCode> {
+    insert_modifier(modifiers, KeyModifiers::SHIFT)?;
+    Some(KeyCode::Char(physical))
 }
 
 fn single_key_char(s: &str) -> Option<char> {
@@ -1285,28 +1317,33 @@ fn key_parts_match_combo(
     let (actual_code, actual_modifiers) = normalize_key_combo((actual_code, actual_modifiers));
     let (expected_code, expected_modifiers) = normalize_key_combo(combo);
 
-    if actual_modifiers == expected_modifiers
+    let exact_match = actual_modifiers == expected_modifiers
         && key_codes_match(
             actual_code,
             actual_modifiers,
             expected_code,
             expected_modifiers,
             shifted_codepoint,
-        )
-    {
-        return true;
-    }
+        );
+
+    let produced_symbol_match = shifted_physical_key_matches_actual_produced_char(
+        actual_code,
+        actual_modifiers,
+        expected_code,
+        expected_modifiers,
+    );
 
     let actual_without_shift = actual_modifiers.difference(KeyModifiers::SHIFT);
-    actual_modifiers.contains(KeyModifiers::SHIFT)
+    let shifted_codepoint_match = actual_modifiers.contains(KeyModifiers::SHIFT)
         && actual_without_shift == expected_modifiers
-        && shifted_char_matches_expected(actual_code, shifted_codepoint, expected_code)
-        || legacy_shifted_ascii_letter_matches(
-            actual_code,
-            actual_modifiers,
-            expected_code,
-            expected_modifiers,
-        )
+        && shifted_char_matches_expected(actual_code, shifted_codepoint, expected_code);
+    let legacy_letter_match = legacy_shifted_ascii_letter_matches(
+        actual_code,
+        actual_modifiers,
+        expected_code,
+        expected_modifiers,
+    );
+    exact_match || produced_symbol_match || shifted_codepoint_match || legacy_letter_match
 }
 
 fn key_codes_match(
@@ -1355,6 +1392,25 @@ fn legacy_shifted_ascii_letter_matches(
         && actual_modifiers | KeyModifiers::SHIFT == expected_modifiers
 }
 
+fn shifted_physical_key_matches_actual_produced_char(
+    actual_code: KeyCode,
+    actual_modifiers: KeyModifiers,
+    expected_code: KeyCode,
+    expected_modifiers: KeyModifiers,
+) -> bool {
+    if !expected_modifiers.contains(KeyModifiers::SHIFT) {
+        return false;
+    }
+    let (KeyCode::Char(actual), KeyCode::Char(expected)) = (actual_code, expected_code) else {
+        return false;
+    };
+    let expected_without_shift = expected_modifiers.difference(KeyModifiers::SHIFT);
+    if actual_modifiers != expected_modifiers && actual_modifiers != expected_without_shift {
+        return false;
+    }
+    shifted_us_symbol(expected) == Some(actual)
+}
+
 fn shifted_char_matches_expected(
     actual_code: KeyCode,
     shifted_codepoint: Option<u32>,
@@ -1367,6 +1423,33 @@ fn shifted_char_matches_expected(
         return true;
     }
     matches!(actual_code, KeyCode::Char(actual) if actual == expected && is_shifted_punctuation(expected))
+}
+
+fn shifted_us_symbol(ch: char) -> Option<char> {
+    Some(match ch {
+        '`' => '~',
+        '1' => '!',
+        '2' => '@',
+        '3' => '#',
+        '4' => '$',
+        '5' => '%',
+        '6' => '^',
+        '7' => '&',
+        '8' => '*',
+        '9' => '(',
+        '0' => ')',
+        '-' => '_',
+        '=' => '+',
+        '[' => '{',
+        ']' => '}',
+        '\\' => '|',
+        ';' => ':',
+        '\'' => '"',
+        ',' => '<',
+        '.' => '>',
+        '/' => '?',
+        _ => return None,
+    })
 }
 
 fn is_shifted_punctuation(ch: char) -> bool {
@@ -1469,8 +1552,152 @@ prefix = "ö"
         );
         assert_eq!(
             parse_key_combo("ampersand"),
-            Some((KeyCode::Char('&'), KeyModifiers::empty()))
+            Some((KeyCode::Char('7'), KeyModifiers::SHIFT))
         );
+    }
+
+    #[test]
+    fn parse_shift_modified_symbol_keybindings() {
+        assert_eq!(
+            parse_binding_string("prefix+backslash").and_then(|parsed| match parsed {
+                ParsedBinding::Single(binding) => Some(binding.trigger),
+                ParsedBinding::Range(_) => None,
+            }),
+            Some(BindingTrigger::Prefix((
+                KeyCode::Char('\\'),
+                KeyModifiers::empty()
+            )))
+        );
+        assert_eq!(
+            parse_binding_string("prefix+shift+backslash").and_then(|parsed| match parsed {
+                ParsedBinding::Single(binding) => Some(binding.trigger),
+                ParsedBinding::Range(_) => None,
+            }),
+            Some(BindingTrigger::Prefix((
+                KeyCode::Char('\\'),
+                KeyModifiers::SHIFT
+            )))
+        );
+        assert_eq!(
+            parse_binding_string("prefix+pipe").and_then(|parsed| match parsed {
+                ParsedBinding::Single(binding) => Some(binding.trigger),
+                ParsedBinding::Range(_) => None,
+            }),
+            Some(BindingTrigger::Prefix((
+                KeyCode::Char('\\'),
+                KeyModifiers::SHIFT
+            )))
+        );
+        assert_eq!(
+            parse_key_combo("ctrl+shift+comma"),
+            Some((
+                KeyCode::Char(','),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT
+            ))
+        );
+    }
+
+    #[test]
+    fn parse_shifted_symbol_aliases_as_physical_keys() {
+        for (alias, expected) in [
+            ("pipe", ('\\', KeyModifiers::SHIFT)),
+            ("underscore", ('-', KeyModifiers::SHIFT)),
+            ("plus", ('=', KeyModifiers::SHIFT)),
+            ("less", (',', KeyModifiers::SHIFT)),
+            ("greater", ('.', KeyModifiers::SHIFT)),
+            ("question", ('/', KeyModifiers::SHIFT)),
+            ("colon", (';', KeyModifiers::SHIFT)),
+            ("quote_double", ('\'', KeyModifiers::SHIFT)),
+        ] {
+            assert_eq!(
+                parse_key_combo(alias),
+                Some((KeyCode::Char(expected.0), expected.1)),
+                "alias {alias}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_invalid_key_names_and_duplicate_modifiers_fail() {
+        assert!(parse_key_combo("ctrl+definitely_not_a_key").is_none());
+        assert!(parse_binding_string("prefix+definitely_not_a_key").is_none());
+        assert!(parse_key_combo("ctrl+ctrl+comma").is_none());
+        assert!(parse_key_combo("shift+pipe").is_none());
+        assert!(parse_range_modifiers("ctrl+ctrl+1..9").is_none());
+        assert!(parse_modifier_combo("alt+alt").is_none());
+    }
+
+    #[test]
+    fn shifted_symbol_alias_matches_physical_enhanced_input() {
+        let bindings = ActionKeybinds::prefix("pipe");
+        assert!(bindings.matches_prefix_key(
+            TerminalKey::new(KeyCode::Char('\\'), KeyModifiers::SHIFT)
+                .with_shifted_codepoint('|' as u32)
+        ));
+        assert!(
+            bindings.matches_prefix_key(TerminalKey::new(KeyCode::Char('|'), KeyModifiers::SHIFT))
+        );
+        assert!(bindings
+            .matches_prefix_key(TerminalKey::new(KeyCode::Char('|'), KeyModifiers::empty())));
+        assert!(!bindings
+            .matches_prefix_key(TerminalKey::new(KeyCode::Char('\\'), KeyModifiers::empty())));
+    }
+
+    #[test]
+    fn shifted_symbol_aliases_keep_physical_key_distinct() {
+        let backslash = ActionKeybinds::prefix("backslash");
+        let pipe = ActionKeybinds::prefix("pipe");
+
+        assert!(backslash
+            .matches_prefix_key(TerminalKey::new(KeyCode::Char('\\'), KeyModifiers::empty())));
+        assert!(!backslash
+            .matches_prefix_key(TerminalKey::new(KeyCode::Char('\\'), KeyModifiers::SHIFT)));
+        assert!(pipe.matches_prefix_key(TerminalKey::new(KeyCode::Char('\\'), KeyModifiers::SHIFT)));
+        assert!(pipe.matches_prefix_key(TerminalKey::new(KeyCode::Char('|'), KeyModifiers::SHIFT)));
+        assert!(
+            pipe.matches_prefix_key(TerminalKey::new(KeyCode::Char('|'), KeyModifiers::empty()))
+        );
+        assert!(
+            !pipe.matches_prefix_key(TerminalKey::new(KeyCode::Char('\\'), KeyModifiers::empty()))
+        );
+    }
+
+    #[test]
+    fn shift_modified_symbol_binding_matches_produced_symbol_events() {
+        let pipe = ActionKeybinds::prefix("shift+backslash");
+        assert!(pipe.matches_prefix_key(TerminalKey::new(KeyCode::Char('|'), KeyModifiers::SHIFT)));
+        assert!(
+            pipe.matches_prefix_key(TerminalKey::new(KeyCode::Char('|'), KeyModifiers::empty()))
+        );
+
+        let underscore = ActionKeybinds::prefix("shift+minus");
+        assert!(underscore
+            .matches_prefix_key(TerminalKey::new(KeyCode::Char('_'), KeyModifiers::SHIFT)));
+        assert!(underscore
+            .matches_prefix_key(TerminalKey::new(KeyCode::Char('_'), KeyModifiers::empty())));
+        assert!(!ActionKeybinds::prefix("minus")
+            .matches_prefix_key(TerminalKey::new(KeyCode::Char('_'), KeyModifiers::empty())));
+    }
+
+    #[test]
+    fn keybinding_config_accepts_shifted_symbol_examples() {
+        for raw_binding in ["prefix+backslash", "prefix+shift+backslash", "prefix+pipe"] {
+            let config: Config = toml::from_str(&format!(
+                r#"
+[keys]
+split_horizontal = "{raw_binding}"
+"#
+            ))
+            .unwrap();
+            assert!(
+                config.collect_diagnostics().is_empty(),
+                "binding {raw_binding}"
+            );
+            assert!(
+                !config.keybinds().split_horizontal.bindings.is_empty(),
+                "binding {raw_binding}"
+            );
+        }
     }
 
     #[test]
@@ -1626,9 +1853,9 @@ close_tab = "X"
     }
 
     #[test]
-    fn legacy_uppercase_shift_fallback_is_limited_to_ascii_letters() {
+    fn legacy_uppercase_shift_fallback_does_not_apply_to_non_letters() {
         let shifted_number = ActionKeybinds::prefix("shift+1");
-        assert!(!shifted_number
+        assert!(shifted_number
             .matches_prefix_key(TerminalKey::new(KeyCode::Char('!'), KeyModifiers::empty(),)));
 
         let shifted_non_ascii = ActionKeybinds::prefix("shift+ö");

@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Keybindings now accept Shift-modified symbol keys such as `prefix+shift+backslash`, plus shifted-symbol aliases such as `prefix+pipe`, `prefix+plus`, and `prefix+question`.
 - Native Windows clients running inside Alacritty now preserve mouse reports and `ctrl+j` input instead of leaking mouse escape sequences into panes. `shift+enter` remains dependent on whether the outer terminal reports it as a distinct modified Enter key. (#792)
 
 ## [0.7.1] - 2026-06-24
